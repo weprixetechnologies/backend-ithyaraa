@@ -1,4 +1,5 @@
 const db = require('../utils/dbconnect');
+const { normalizeProductsBrands } = require('../utils/brandHelper');
 
 const insertCategory = async ({ categoryName, featuredImage, count, categoryBanner, slug, isFeatured }) => {
     const [[maxRow]] = await db.query('SELECT MAX(`order`) as maxOrder FROM categories');
@@ -556,7 +557,7 @@ const getMegamenuCategoriesBrands = async () => {
 
         map[catID] = {
             brands: categoryBrands,
-            products: categoryProducts
+            products: await normalizeProductsBrands(categoryProducts)
         };
     }
 

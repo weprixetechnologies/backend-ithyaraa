@@ -1,5 +1,6 @@
 const db = require('../utils/dbconnect');
 const { randomUUID } = require('crypto');
+const { normalizeProductBrand, normalizeProductsBrands } = require('../utils/brandHelper');
 
 // Helper: convert various date inputs (including ISO) to MySQL DATETIME
 function toMySQLDateTime(value) {
@@ -171,7 +172,7 @@ const getAllPresaleProducts = async (filters = {}) => {
         
         // Parse JSON fields for all products
         const jsonFields = ['featuredImage', 'productAttributes', 'categories', 'galleryImage', 'custom_inputs'];
-        return rows.map(product => {
+        const parsedRows = rows.map(product => {
             const parsed = { ...product };
             jsonFields.forEach(field => {
                 if (parsed[field]) {
@@ -180,6 +181,7 @@ const getAllPresaleProducts = async (filters = {}) => {
             });
             return parsed;
         });
+        return await normalizeProductsBrands(parsedRows);
     } catch (error) {
         console.error('Error fetching presale products:', error);
         throw error;
@@ -240,6 +242,7 @@ const getPresaleProductsPaginated = async (limit, offset) => {
                 featuredImage,
                 categories,
                 brand,
+                brandID,
                 preSaleStartDate,
                 preSaleEndDate
             FROM presale_products 
@@ -250,7 +253,7 @@ const getPresaleProductsPaginated = async (limit, offset) => {
         
         // Parse JSON fields for all products
         const jsonFields = ['featuredImage', 'categories'];
-        return rows.map(product => {
+        const parsedRows = rows.map(product => {
             const parsed = { ...product };
             jsonFields.forEach(field => {
                 if (parsed[field]) {
@@ -259,6 +262,7 @@ const getPresaleProductsPaginated = async (limit, offset) => {
             });
             return parsed;
         });
+        return await normalizeProductsBrands(parsedRows);
     } catch (error) {
         console.error('Error fetching paginated presale products:', error);
         throw error;
@@ -312,7 +316,7 @@ const getPresaleProductByID = async (presaleProductID) => {
 
         product.variations = variations;
 
-        return product;
+        return await normalizeProductBrand(product);
     } catch (error) {
         console.error('Error fetching presale product:', error);
         throw error;

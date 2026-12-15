@@ -1,5 +1,6 @@
 const db = require('../utils/dbconnect');
 const { detectFlashSaleSchema } = require('../utils/flashSaleSchema');
+const { normalizeProductsBrands } = require('../utils/brandHelper');
 
 /**
  * Public endpoint to fetch all products currently in an active flash sale.
@@ -81,7 +82,7 @@ const getFlashSaleProducts = async (req, res) => {
         const sql = `
             SELECT 
                 p.productID, p.name, p.regularPrice, p.salePrice,
-                p.featuredImage, p.categories, p.brand, p.type, p.status,
+                p.featuredImage, p.categories, p.brand, p.brandID, p.type, p.status,
                 i.${i.discountType} AS flashDiscountType,
                 i.${i.discountValue} AS flashDiscountValue,
                 d.${d.endTime} AS flashSaleEndTime
@@ -96,7 +97,7 @@ const getFlashSaleProducts = async (req, res) => {
         const [rows] = await db.query(sql, [...values, limit, offset]);
 
         // Process rows: Calculate flash sale price and parse JSON
-        const processedRows = rows.map(row => {
+        const processedRows = await normalizeProductsBrands(rows.map(row => {
             let featuredImage = [];
             let categories = [];
             try {
@@ -127,7 +128,7 @@ const getFlashSaleProducts = async (req, res) => {
                 flashSalePrice, // The actual price during flash sale
                 isFlashSale: true
             };
-        });
+        }));
 
         // Get total count for pagination
         const countSql = `

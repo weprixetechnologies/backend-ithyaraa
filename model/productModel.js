@@ -453,7 +453,7 @@ const checkIfVariationIDExists = async (variationID) => {
 // ─────────────────────────────────────────────
 const getProductWithVariations = async (productID) => {
     const [productRows] = await db.query(
-        `SELECT p.*, u.shippingCharge AS brandShippingCharge
+        `SELECT p.*, u.shippingCharge AS brandShippingCharge, u.name AS joinedBrandName
          FROM products p
          LEFT JOIN users u ON p.brandID = u.uid
          WHERE (p.productID = ? OR p.slug = ?) LIMIT 1`,
@@ -473,7 +473,7 @@ const getProductWithVariations = async (productID) => {
 const getProductByID = async (productID) => {
     try {
         const [rows] = await db.query(
-            `SELECT p.*, u.shippingCharge AS brandShippingCharge
+            `SELECT p.*, u.shippingCharge AS brandShippingCharge, u.name AS joinedBrandName
              FROM products p
              LEFT JOIN users u ON p.brandID = u.uid
              WHERE (p.productID = ? OR p.slug = ?) LIMIT 1`,

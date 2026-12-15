@@ -1,5 +1,6 @@
 const db = require('../utils/dbconnect');
 const { generateUID } = require('../utils/uidUtils');
+const { normalizeProductsBrands } = require('../utils/brandHelper');
 
 // Create or get user's wishlist
 const createOrGetWishlist = async (uid) => {
@@ -93,7 +94,9 @@ const getWishlistItems = async (uid) => {
                 p.regularPrice,
                 p.salePrice,
                 p.discountType,
-                p.discountValue
+                p.discountValue,
+                p.brand,
+                p.brandID
             FROM wishlist_items wi
             LEFT JOIN products p ON wi.productID = p.productID
             WHERE wi.uid = ?
@@ -101,7 +104,7 @@ const getWishlistItems = async (uid) => {
         `, [uid]);
 
         // Parse JSON fields and format the response
-        const formattedItems = items.map(item => {
+        const formattedItems = await normalizeProductsBrands(items.map(item => {
             const formattedItem = { ...item };
 
             // Parse featuredImage JSON string
@@ -127,7 +130,7 @@ const getWishlistItems = async (uid) => {
             }
 
             return formattedItem;
-        });
+        }));
 
         return {
             success: true,

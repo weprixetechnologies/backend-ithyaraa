@@ -1,4 +1,5 @@
 const db = require('../utils/dbconnect');
+const { normalizeProductsBrands } = require('../utils/brandHelper');
 
 let isProductOrderChecked = false;
 const ensureProductOrderColumn = async () => {
@@ -253,7 +254,7 @@ const getProductsByTag = async (tag, { page = 1, limit = 50 } = {}) => {
 
         const [rows] = await db.query(
             `SELECT productID, name, sectionid, regularPrice, salePrice, discountType, discountValue,
-                    offerID, featuredImage, brand, categories, type, status, createdAt
+                    offerID, featuredImage, brand, brandID, categories, type, status, createdAt
              FROM products
              WHERE (sectionid = ? OR FIND_IN_SET(?, REPLACE(sectionid, ' ', '')))
                AND isDeleted = 0`,
@@ -286,13 +287,13 @@ const getProductsByTag = async (tag, { page = 1, limit = 50 } = {}) => {
 
         const paginatedRows = sortedRows.slice(offset, offset + Number(limit));
 
-        const parsedProducts = paginatedRows.map(p => {
+        const parsedProducts = await normalizeProductsBrands(paginatedRows.map(p => {
             let featuredImage = p.featuredImage;
             let categories = p.categories;
             try { if (typeof featuredImage === 'string') featuredImage = JSON.parse(featuredImage); } catch (_) {}
             try { if (typeof categories === 'string') categories = JSON.parse(categories); } catch (_) {}
             return { ...p, featuredImage, categories };
-        });
+        }));
 
         return {
             success: true,
@@ -413,7 +414,7 @@ const getActiveTagSectionsWithProducts = async (productLimit = 20) => {
 
                 const [rows] = await db.query(
                     `SELECT productID, name, sectionid, regularPrice, salePrice, discountType, discountValue,
-                            offerID, featuredImage, brand, categories, type, status, createdAt
+                            offerID, featuredImage, brand, brandID, categories, type, status, createdAt
                      FROM products
                      WHERE (sectionid = ? OR FIND_IN_SET(?, REPLACE(sectionid, ' ', '')))
                        AND isDeleted = 0`,
@@ -437,13 +438,13 @@ const getActiveTagSectionsWithProducts = async (productLimit = 20) => {
 
                 const limitedRows = sortedRows.slice(0, Number(productLimit));
 
-                const parsedProducts = limitedRows.map(p => {
+                const parsedProducts = await normalizeProductsBrands(limitedRows.map(p => {
                     let featuredImage = p.featuredImage;
                     let categories = p.categories;
                     try { if (typeof featuredImage === 'string') featuredImage = JSON.parse(featuredImage); } catch (_) {}
                     try { if (typeof categories === 'string') categories = JSON.parse(categories); } catch (_) {}
                     return { ...p, featuredImage, categories };
-                });
+                }));
 
                 return {
                     id: sec.id,

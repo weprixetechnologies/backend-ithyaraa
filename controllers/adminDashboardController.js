@@ -127,9 +127,14 @@ const getGlobalSettingsController = async (req, res) => {
 const updateGlobalSettingsController = async (req, res) => {
     try {
         const { key, value, settings } = req.body;
+        const serializeValue = (v) => {
+            if (v === undefined || v === null) return '';
+            if (typeof v === 'object') return JSON.stringify(v);
+            return String(v);
+        };
         if (settings && typeof settings === 'object') {
             for (const [k, v] of Object.entries(settings)) {
-                await settingsModel.updateSetting(k, v !== undefined && v !== null ? String(v) : '');
+                await settingsModel.updateSetting(k, serializeValue(v));
             }
             return res.status(200).json({
                 success: true,
@@ -139,7 +144,7 @@ const updateGlobalSettingsController = async (req, res) => {
         if (!key) {
             return res.status(400).json({ success: false, message: 'Setting key is required' });
         }
-        await settingsModel.updateSetting(key, value !== undefined && value !== null ? String(value) : '');
+        await settingsModel.updateSetting(key, serializeValue(value));
         res.status(200).json({
             success: true,
             message: `Setting ${key} updated successfully`

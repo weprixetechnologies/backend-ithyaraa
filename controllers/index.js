@@ -47,10 +47,20 @@ module.exports.getFiltersController = getFiltersController;
 async function getPublicSettingsController(req, res) {
     try {
         const settings = await settingsModel.getAllSettings();
-        // Only return public settings if needed, or all for now
+        const merged = {
+            shipping_fee: '50',
+            free_shipping_enabled: 'true',
+            free_shipping_threshold: '999',
+            cod_handling_fee: '8',
+            custom_delivery_enabled: 'false',
+            custom_delivery_rules: '[]',
+            app_logo: '',
+            app_splash_screen: '',
+            ...settings,
+        };
         res.status(200).json({
             success: true,
-            data: settings
+            data: merged
         });
     } catch (error) {
         console.error('getPublicSettingsController error:', error);

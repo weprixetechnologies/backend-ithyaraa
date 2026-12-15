@@ -12,6 +12,7 @@ const { randomUUID } = require('crypto');
 const cartModel = require('./../model/cartModel');
 const coinModel = require('../model/coinModel');
 const settlementService = require('./settlementService');
+const shippingHelper = require('../utils/shippingHelper');
 
 function normalizeHandlingFeeFields(handlingFeeValue, handFeeRateValue) {
     const handFeeRate = Number(handFeeRateValue);
@@ -94,47 +95,15 @@ async function placeOrder(uid, addressID, paymentMode = 'cod', couponCode = null
     const baseSubtotal = Math.max(0, Number(finalSummary.subtotal) || 0);
     const baseDiscount = Math.max(0, Number(finalSummary.totalDiscount) || 0);
 
-    // Calculate Shipping Fee: Brand-Specific + Inhouse (Admin)
-    let baseShipping = 0;
+    // Calculate Shipping Fee: Dynamic Admin + Brand-Specific + Free Threshold
     const subtotalAfterDiscount = baseSubtotal - baseDiscount;
-
-    if (subtotalAfterDiscount < 999) {
-        const uniqueBrandIDs = [...new Set(selectedItems.filter(i => i.brandID && i.brandID !== 'inhouse').map(i => i.brandID))];
-        const hasInhouse = selectedItems.some(i => !i.brandID || i.brandID === 'inhouse' || i.productType === 'combo' || i.productType === 'customproduct');
-
-        const brandShippingMap = uniqueBrandIDs.length > 0 ? await cartModel.getBrandShippingCharges(uniqueBrandIDs) : new Map();
-        const globalShippingFee = hasInhouse ? (Number(await settingsModel.getSetting('shipping_fee')) || 50) : 0;
-
-        const processedBrands = new Set();
-        let inhouseShippingAssigned = false;
-        let totalShippingFee = 0;
-
-        selectedItems.forEach(item => {
-            item.brandShippingFee = 0; // Default
-            if (item.brandID && item.brandID !== 'inhouse') {
-                if (!processedBrands.has(item.brandID)) {
-                    const fee = brandShippingMap.get(item.brandID) || 0;
-                    item.brandShippingFee = fee;
-                    totalShippingFee += fee;
-                    processedBrands.add(item.brandID);
-                }
-            } else if (!inhouseShippingAssigned && (item.productType === 'combo' || item.productType === 'customproduct' || !item.brandID || item.brandID === 'inhouse')) {
-                item.brandShippingFee = globalShippingFee;
-                totalShippingFee += globalShippingFee;
-                inhouseShippingAssigned = true;
-            }
-        });
-
-        baseShipping = totalShippingFee;
-    } else {
-        baseShipping = 0; // Free shipping above 999
-        selectedItems.forEach(item => { item.brandShippingFee = 0; });
-    }
+    const baseShipping = await shippingHelper.calculateCartShipping(selectedItems, subtotalAfterDiscount, { assignPerItem: true });
 
     finalSummary.shippingFee = baseShipping;
 
-    // Add handling fee for COD orders (8 INR)
-    const HANDLING_FEE_RATE = 8.00;
+    // Add handling fee for COD orders from admin settings (fallback 8 INR)
+    const deliverySettings = await shippingHelper.getDeliverySettings();
+    const HANDLING_FEE_RATE = deliverySettings.codHandlingFee;
     const isCOD = paymentMode === 'COD' || paymentMode === 'cod';
     const handlingFee = isCOD ? HANDLING_FEE_RATE : 0;
 

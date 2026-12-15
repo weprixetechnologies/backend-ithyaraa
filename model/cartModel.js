@@ -1,6 +1,7 @@
 const db = require('../utils/dbconnect'); // your DB connection
 const { getCache, setCache } = require('../utils/cacheHelper');
 const { SCOPE } = require('../utils/cacheScopes');
+const { normalizeProductsBrands } = require('../utils/brandHelper');
 
 let hasIsFlashSaleColumn = null;
 async function ensureCartItemsSchema() {
@@ -51,8 +52,8 @@ async function getOrCreateCart(uid) {
 async function getCartItem(cartID, productID) {
     const [rows] = await db.query(
         `SELECT ci.*, 
-                CASE WHEN ci.brandID IS NULL OR ci.brandID = 'inhouse' THEN 'Ithyaraa' 
-                     ELSE COALESCE(u.name, 'Ithyaraa') 
+                CASE WHEN ci.brandID IS NULL OR LOWER(ci.brandID) = 'inhouse' THEN 'ITHYARAA' 
+                     ELSE COALESCE(NULLIF(TRIM(u.name), ''), 'ITHYARAA') 
                 END AS brandName 
          FROM cart_items ci 
          LEFT JOIN users u ON ci.brandID = u.uid 
@@ -65,8 +66,8 @@ async function getCartItem(cartID, productID) {
 async function getCartItemByID(cartItemID) {
     const [rows] = await db.query(
         `SELECT ci.*, 
-                CASE WHEN ci.brandID IS NULL OR ci.brandID = 'inhouse' THEN 'Ithyaraa' 
-                     ELSE COALESCE(u.name, 'Ithyaraa') 
+                CASE WHEN ci.brandID IS NULL OR LOWER(ci.brandID) = 'inhouse' THEN 'ITHYARAA' 
+                     ELSE COALESCE(NULLIF(TRIM(u.name), ''), 'ITHYARAA') 
                 END AS brandName 
          FROM cart_items ci 
          LEFT JOIN users u ON ci.brandID = u.uid 
@@ -130,8 +131,8 @@ async function insertCartItem(data) {
     }
     const [inserted] = await db.query(
         `SELECT ci.*, 
-                CASE WHEN ci.brandID IS NULL OR ci.brandID = 'inhouse' THEN 'Ithyaraa' 
-                     ELSE COALESCE(u.name, 'Ithyaraa') 
+                CASE WHEN ci.brandID IS NULL OR LOWER(ci.brandID) = 'inhouse' THEN 'ITHYARAA' 
+                     ELSE COALESCE(NULLIF(TRIM(u.name), ''), 'ITHYARAA') 
                 END AS brandName 
          FROM cart_items ci 
          LEFT JOIN users u ON ci.brandID = u.uid 
@@ -154,8 +155,8 @@ async function updateCartItemQuantity(cartItemID, quantity, lineTotalBefore, lin
     );
     const [updated] = await db.query(
         `SELECT ci.*, 
-                CASE WHEN ci.brandID IS NULL OR ci.brandID = 'inhouse' THEN 'Ithyaraa' 
-                     ELSE COALESCE(u.name, 'Ithyaraa') 
+                CASE WHEN ci.brandID IS NULL OR LOWER(ci.brandID) = 'inhouse' THEN 'ITHYARAA' 
+                     ELSE COALESCE(NULLIF(TRIM(u.name), ''), 'ITHYARAA') 
                 END AS brandName 
          FROM cart_items ci 
          LEFT JOIN users u ON ci.brandID = u.uid 
@@ -168,8 +169,8 @@ async function updateCartItemQuantity(cartItemID, quantity, lineTotalBefore, lin
 async function getCartItemWithVariation(cartID, productID, variationID) {
     const [rows] = await db.query(
         `SELECT ci.*, 
-                CASE WHEN ci.brandID IS NULL OR ci.brandID = 'inhouse' THEN 'Ithyaraa' 
-                     ELSE COALESCE(u.name, 'Ithyaraa') 
+                CASE WHEN ci.brandID IS NULL OR LOWER(ci.brandID) = 'inhouse' THEN 'ITHYARAA' 
+                     ELSE COALESCE(NULLIF(TRIM(u.name), ''), 'ITHYARAA') 
                 END AS brandName 
          FROM cart_items ci 
          LEFT JOIN users u ON ci.brandID = u.uid 
@@ -240,8 +241,8 @@ async function getCartItems(uid) {
             p.status AS productStatus,
             p.offerID AS currentProductOfferID,
             p.description,
-            CASE WHEN ci.brandID IS NULL OR ci.brandID = 'inhouse' THEN 'Ithyaraa' 
-                 ELSE COALESCE(u.name, 'Ithyaraa') 
+            CASE WHEN ci.brandID IS NULL OR LOWER(ci.brandID) = 'inhouse' THEN 'ITHYARAA' 
+                 ELSE COALESCE(NULLIF(TRIM(u.name), ''), 'ITHYARAA') 
             END AS brandName
         FROM cart_items ci
         LEFT JOIN variations v ON ci.variationID = v.variationID
@@ -478,8 +479,8 @@ async function insertCartItemCombo(item) {
     );
     const [inserted] = await db.query(
         `SELECT ci.*, 
-                CASE WHEN ci.brandID IS NULL OR ci.brandID = 'inhouse' THEN 'Ithyaraa' 
-                     ELSE COALESCE(u.name, 'Ithyaraa') 
+                CASE WHEN ci.brandID IS NULL OR LOWER(ci.brandID) = 'inhouse' THEN 'ITHYARAA' 
+                     ELSE COALESCE(NULLIF(TRIM(u.name), ''), 'ITHYARAA') 
                 END AS brandName 
          FROM cart_items ci 
          LEFT JOIN users u ON ci.brandID = u.uid 
@@ -535,10 +536,11 @@ async function getComboItems(comboID) {
     const [comboItems] = await db.query(query, [comboID]);
 
     // Parse JSON safely for each variationValues
-    return comboItems.map(item => ({
+    const parsed = comboItems.map(item => ({
         ...item,
         variationValues: item.variationValues ? JSON.parse(item.variationValues) : []
     }));
+    return await normalizeProductsBrands(parsed);
 }
 
 // Update selected status for cart items in bulk
@@ -563,6 +565,8 @@ async function getComboItemsForMultipleCombos(comboIDs) {
             p.featuredImage, 
             p.status AS productStatus,
             p.description,
+            p.brandID,
+            p.brand,
             v.variationSlug AS variationName,
             v.variationStock
         FROM order_combo_items oci
@@ -572,7 +576,7 @@ async function getComboItemsForMultipleCombos(comboIDs) {
     `;
 
     const [rows] = await db.query(query, comboIDs);
-    return rows;
+    return await normalizeProductsBrands(rows);
 }
 
 // Update selected status for cart items

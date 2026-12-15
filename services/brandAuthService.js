@@ -122,6 +122,7 @@ const loginBrandUser = async (email, password, deviceInfo) => {
         uid: user.uid,
         brandID: user.brandID, // brandID and uid are the same
         username: user.username,
+        name: user.name || user.username,
         emailID: user.emailID,
         role: user.role,
         commissionPercentage: user.commissionPercentage != null ? Number(user.commissionPercentage) : null
@@ -180,8 +181,12 @@ const refreshBrandToken = async (refreshToken) => {
         }
         console.log('Session found:', session);
 
-        // Strip out exp and iat before signing again
-        const { exp, iat, ...payload } = decoded;
+        // Strip out exp and iat before signing again and ensure latest brand name is present
+        const { exp, iat, ...decodedPayload } = decoded;
+        const payload = {
+            ...decodedPayload,
+            name: user.name || decodedPayload.name || user.username,
+        };
         console.log('Payload for new tokens:', payload);
 
         const newAccessToken = jwt.sign(

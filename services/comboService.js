@@ -3,6 +3,7 @@ const crypto = require('crypto');
 const productModel = require('../model/productModel');
 const crossSellModel = require('../model/crossSellModel');
 const { deepParse } = require('../utils/responseUtils');
+const { normalizeProductBrand, normalizeProductsBrands } = require('../utils/brandHelper');
 
 const createComboProduct = async (payload) => {
     // Generate unique combo ID
@@ -88,13 +89,15 @@ async function fetchComboWithProductsUser(comboID) {
     const productIDs = await comboModel.getComboItems(comboID);
 
     // Fetch each product's details along with variations
-    const products = await Promise.all(productIDs.map(async (productID) => {
+    const rawProducts = await Promise.all(productIDs.map(async (productID) => {
         const productData = await productModel.getProductWithVariations(productID);
         return productData;
     }));
+    const products = await normalizeProductsBrands(rawProducts.filter(Boolean));
+    const normalizedCombo = await normalizeProductBrand(comboDetails);
 
     const response = {
-        ...comboDetails,
+        ...normalizedCombo,
         products
     };
 

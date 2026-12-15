@@ -4,6 +4,7 @@ const crossSellModel = require('./../model/crossSellModel');
 const db = require('./../utils/dbconnect');
 const { getCache, setCache } = require('../utils/cacheHelper');
 const { SCOPE } = require('../utils/cacheScopes');
+const { normalizeProductBrand, normalizeProductsBrands } = require('../utils/brandHelper');
 
 // services/product.service.js
 const getDeletedProducts = async ({ page, limit }) => {
@@ -559,7 +560,9 @@ const fetchPaginatedProducts = async (query) => {
         baseQuery += ` ORDER BY createdAt DESC`;
     }
 
-    return paginate({ baseQuery, values, page, limit, db });
+    const paginated = await paginate({ baseQuery, values, page, limit, db });
+    paginated.data = await normalizeProductsBrands(paginated.data);
+    return paginated;
 };
 
 const { detectFlashSaleSchema } = require('../utils/flashSaleSchema');
@@ -668,7 +671,7 @@ const getProductDetails = async (productID) => {
         product.offer = null;
     }
 
-    return product;
+    return await normalizeProductBrand(product);
 };
 
 async function getShopProductsPublic(query) {
@@ -803,12 +806,14 @@ async function getShopProductsPublic(query) {
         }
     });
 
+    const normalizedRows = await normalizeProductsBrands(rows);
+
     const [countRows] = await db.query(countQuery, values);
     const total = countRows?.[0]?.total || 0;
 
     const data = {
         success: true,
-        data: rows,
+        data: normalizedRows,
         pagination: {
             currentPage: page,
             totalItems: total,
@@ -934,7 +939,7 @@ async function searchProducts(query) {
         const searchQuery = `
             SELECT
                 productID, name, description, regularPrice, salePrice,
-                discountType, discountValue, type, status, brand,
+                discountType, discountValue, type, status, brand, brandID,
                 featuredImage, categories, createdAt
             FROM products
             WHERE (name LIKE ? OR productID LIKE ?)
@@ -950,7 +955,8 @@ async function searchProducts(query) {
         `;
 
         const [rows] = await db.query(searchQuery, [searchTerm, searchTerm, startMatch, searchTerm]);
-        return { success: true, data: rows, total: rows.length };
+        const normalized = await normalizeProductsBrands(rows);
+        return { success: true, data: normalized, total: normalized.length };
     } catch (error) {
         console.error('Error searching products:', error);
         return { success: false, message: 'Error searching products', error: error.message, data: [], total: 0 };

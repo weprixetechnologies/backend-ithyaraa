@@ -4,6 +4,7 @@ const imageService = require('./../services/imageService')
 const service = require('./../services/productServices');
 const { getCache, setCache, deleteCache, clearByPattern } = require('../utils/cacheHelper'); // FIX: clearByPattern was missing
 const { SCOPE } = require('../utils/cacheScopes');
+const { isInhouseIdentifier, fetchBrandNameByUid } = require('../utils/brandHelper');
 
 // ─────────────────────────────────────────────
 // Cache helper — runs all invalidations in parallel
@@ -62,8 +63,11 @@ const addProduct = async (req, res) => {
             return res.status(500).json({ message: 'Failed to generate product ID' });
         }
 
-        const brandID = payload.brandID || 'inhouse';
-        const uploadProduct = await model.uploadProduct({ ...payload, productID, brandID });
+        const brandID = isInhouseIdentifier(payload.brandID) ? 'inhouse' : payload.brandID;
+        const brandName = isInhouseIdentifier(brandID)
+            ? 'ITHYARAA'
+            : await fetchBrandNameByUid(brandID);
+        const uploadProduct = await model.uploadProduct({ ...payload, productID, brandID, brandName, brand: brandName });
         if (!uploadProduct.success) {
             return res.status(500).json({ message: 'Product upload failed', error: uploadProduct.error });
         }
@@ -150,6 +154,15 @@ const addCustomProduct = async (req, res) => {
         }
 
         payload.type = 'customproduct';
+        if (isInhouseIdentifier(payload.brandID)) {
+            payload.brandID = 'inhouse';
+            payload.brandName = 'ITHYARAA';
+            payload.brand = 'ITHYARAA';
+        } else {
+            const bName = await fetchBrandNameByUid(payload.brandID);
+            payload.brandName = bName;
+            payload.brand = bName;
+        }
 
         const productID = await service.generateUniqueProductID();
         if (!productID) {
@@ -213,6 +226,19 @@ const editProduct = async (req, res) => {
 
         if (!payload || typeof payload !== 'object' || !productID) {
             return res.status(400).json({ message: 'Invalid payload or missing productID' });
+        }
+
+        if (payload.brandID !== undefined || payload.brand !== undefined) {
+            const normalizedBrandID = isInhouseIdentifier(payload.brandID) ? 'inhouse' : payload.brandID;
+            if (isInhouseIdentifier(normalizedBrandID)) {
+                payload.brandID = 'inhouse';
+                if (!payload.brand || isInhouseIdentifier(payload.brand)) {
+                    payload.brand = 'ITHYARAA';
+                }
+            } else {
+                payload.brandID = normalizedBrandID;
+                payload.brand = await fetchBrandNameByUid(normalizedBrandID);
+            }
         }
 
         const updateProduct = await model.editProductModel({ ...payload, productID });

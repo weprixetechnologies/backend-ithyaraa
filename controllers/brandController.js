@@ -3,6 +3,7 @@ const { generateUID } = require('../utils/uidUtils');
 const argon2 = require('argon2');
 const { addSendEmailJob } = require('../queue/emailProducer');
 const db = require('../utils/dbconnect');
+const { invalidateBrandLookupCache } = require('../utils/brandHelper');
 
 // Get all brands
 const getAllBrands = async (req, res) => {
@@ -104,6 +105,15 @@ const updateBrand = async (req, res) => {
         if (!result.success) {
             return res.status(404).json(result);
         }
+
+        if (mappedData.name) {
+            try {
+                await db.query(`UPDATE products SET brand = ? WHERE brandID = ?`, [mappedData.name, uid]);
+            } catch (syncErr) {
+                console.error('Sync products brand name error:', syncErr.message);
+            }
+        }
+        invalidateBrandLookupCache();
 
         return res.status(200).json(result);
     } catch (error) {

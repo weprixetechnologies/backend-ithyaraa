@@ -293,8 +293,8 @@ const placeOrderController = async (req, res) => {
         }
 
         const merchantOrderId = randomUUID();
-        // Normalize FRONTEND_URL - remove trailing slashes
-        const frontendUrlBase = (process.env.FRONTEND_URL || 'https://backend.ithyaraa.com').replace(/\/+$/, '');
+        // Normalize FRONTEND_URL - always fall back to storefront domain (never backend)
+        const frontendUrlBase = (process.env.FRONTEND_URL || 'https://ithyaraa.com').replace(/\/+$/, '');
         // Construct redirect URL and normalize to prevent double slashes (preserve protocol)
         let redirectUrl = `${frontendUrlBase}/order-status/order-summary/${order.orderID}`.replace(/([^:]\/)\/+/g, '$1');
 
@@ -326,6 +326,12 @@ const placeOrderController = async (req, res) => {
 
         // CHECK: IF DEVICE IS APP, USE TOKEN FLOW - BRANCH EARLY
         if (req.body && req.body.device === 'app') {
+            try {
+                await orderModel.addmerchantID(order.orderID, merchantOrderId);
+            } catch (updateError) {
+                console.error('[ORDER] Error storing merchant transaction ID for token flow:', updateError);
+            }
+
             const token = uuidv4();
             const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
 
@@ -342,6 +348,7 @@ const placeOrderController = async (req, res) => {
             return res.json({
                 success: true,
                 flow: 'TOKEN',
+                token,
                 orderID: order.orderID,
                 merchantTransactionId: merchantOrderId,
                 payUrl: `${frontendUrlBase}/pay/${token}`

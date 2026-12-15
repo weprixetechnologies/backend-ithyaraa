@@ -1,5 +1,6 @@
 const makeComboModel = require('./../model/makeCombo')
 const crossSellModel = require('../model/crossSellModel');
+const { normalizeProductBrand, normalizeProductsBrands } = require('../utils/brandHelper');
 const crypto = require('crypto');
 
 const generateUniqueComboID = async () => {
@@ -98,7 +99,11 @@ const getComboDetailsForUser = async (comboID) => {
         }
     });
 
-    return comboDetails;
+    if (Array.isArray(comboDetails.products)) {
+        comboDetails.products = await normalizeProductsBrands(comboDetails.products);
+    }
+
+    return await normalizeProductBrand(comboDetails);
 };
 const updateComboProduct = async (productID, updateData) => {
     const { products, ...productInfo } = updateData;

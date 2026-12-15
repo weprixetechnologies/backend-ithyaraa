@@ -3,6 +3,7 @@ const settingsModel = require('../model/settingsModel');
 const db = require('./../utils/dbconnect');
 const flashSaleModel = require('../model/flashSaleModel');
 const crossSellModel = require('../model/crossSellModel');
+const shippingHelper = require('../utils/shippingHelper');
 
 async function addToCart(uid, productID, quantity, variationID, variationName, referBy, customInputs, selectedDressType) {
     // 1. Fetch product
@@ -572,28 +573,8 @@ async function getCart(uid) {
         const selectedItems = items.filter(i => i.selected === true || i.selected === 1 || i.selected === null);
         const summary = buildCartSummary(selectedItems, items.some(it => it.isFlashSale));
 
-        // Shipping Fee Logic: Brand-Specific + Inhouse (Admin)
-        if (summary.total < 999) {
-            const uniqueBrandIDs = [...new Set(selectedItems.filter(i => i.brandID && i.brandID !== 'inhouse').map(i => i.brandID))];
-            const hasInhouse = selectedItems.some(i => !i.brandID || i.brandID === 'inhouse' || i.productType === 'combo' || i.productType === 'customproduct');
-
-            let shippingFee = 0;
-            if (uniqueBrandIDs.length > 0) {
-                const brandShippingMap = await cartModel.getBrandShippingCharges(uniqueBrandIDs);
-                uniqueBrandIDs.forEach(bid => {
-                    shippingFee += (brandShippingMap.get(bid) || 0);
-                });
-            }
-
-            if (hasInhouse) {
-                const globalShippingFee = await settingsModel.getSetting('shipping_fee');
-                shippingFee += (Number(globalShippingFee) || 50);
-            }
-
-            summary.shipping = shippingFee;
-        } else {
-            summary.shipping = 0;
-        }
+        // Shipping Fee Logic: Dynamic Admin + Brand-Specific + Free Threshold
+        summary.shipping = await shippingHelper.calculateCartShipping(selectedItems, summary.total);
         summary.total = (Math.round(summary.total * 100) + Math.round(summary.shipping * 100)) / 100;
 
         // Write to cartDetail table
@@ -789,28 +770,8 @@ async function getCart(uid) {
     const selectedItems = items.filter(i => i.selected === true || i.selected === 1 || i.selected === null);
     const summary = buildCartSummary(selectedItems, anyModifications);
 
-    // Shipping Fee Logic: Brand-Specific + Inhouse (Admin)
-    if (summary.total < 999) {
-        const uniqueBrandIDs = [...new Set(selectedItems.filter(i => i.brandID && i.brandID !== 'inhouse').map(i => i.brandID))];
-        const hasInhouse = selectedItems.some(i => !i.brandID || i.brandID === 'inhouse' || i.productType === 'combo' || i.productType === 'customproduct');
-
-        let shippingFee = 0;
-        if (uniqueBrandIDs.length > 0) {
-            const brandShippingMap = await cartModel.getBrandShippingCharges(uniqueBrandIDs);
-            uniqueBrandIDs.forEach(bid => {
-                shippingFee += (brandShippingMap.get(bid) || 0);
-            });
-        }
-
-        if (hasInhouse) {
-            const globalShippingFee = await settingsModel.getSetting('shipping_fee');
-            shippingFee += (Number(globalShippingFee) || 50);
-        }
-
-        summary.shipping = shippingFee;
-    } else {
-        summary.shipping = 0;
-    }
+    // Shipping Fee Logic: Dynamic Admin + Brand-Specific + Free Threshold
+    summary.shipping = await shippingHelper.calculateCartShipping(selectedItems, summary.total);
     summary.total = (Math.round(summary.total * 100) + Math.round(summary.shipping * 100)) / 100;
 
     console.log(`[SUMMARY] subtotal=${summary.subtotal}, total=${summary.total}, totalDiscount=${summary.totalDiscount}, shipping=${summary.shipping}`);

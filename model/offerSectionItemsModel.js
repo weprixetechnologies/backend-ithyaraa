@@ -1,4 +1,5 @@
 const db = require('../utils/dbconnect');
+const { normalizeSectionEntriesBrands } = require('../utils/brandHelper');
 
 const createItem = async ({ itemId, type, orderIndex = 0 }) => {
   try {
@@ -94,7 +95,7 @@ const listItems = async ({ type = null } = {}) => {
           const [groupProducts] = await db.query(
             `SELECT gp.groupID, gp.presaleProductID, gp.position,
                     p.name AS productName, p.presaleProductID AS prodPresaleProductID, p.regularPrice, p.salePrice,
-                    p.featuredImage, p.brand AS brandName, p.type,
+                    p.featuredImage, p.brand AS brandName, p.brandID, p.type,
                     p.preSaleStartDate, p.preSaleEndDate, p.expectedDeliveryDate, p.earlyBirdDiscount, p.earlyBirdEndDate
              FROM presale_section_group_products gp
              LEFT JOIN presale_products p ON p.presaleProductID = gp.presaleProductID
@@ -123,6 +124,7 @@ const listItems = async ({ type = null } = {}) => {
               offerID: null,
               featuredImage: parsedFeatured,
               brandName: gp.brandName,
+            brandID: gp.brandID,
               type: gp.type || 'presale',
               preSaleStartDate: gp.preSaleStartDate,
               preSaleEndDate: gp.preSaleEndDate,
@@ -162,7 +164,7 @@ const listItems = async ({ type = null } = {}) => {
           const [groupProducts] = await db.query(
             `SELECT gp.groupID, gp.productID, gp.position,
                     p.name AS productName, p.productID AS prodProductID, p.regularPrice, p.salePrice,
-                    p.offerID, p.featuredImage, p.brand AS brandName, p.type
+                    p.offerID, p.featuredImage, p.brand AS brandName, p.brandID, p.type
              FROM group_products gp
              LEFT JOIN products p ON p.productID = gp.productID
              WHERE gp.groupID IN (${ph})
@@ -190,6 +192,7 @@ const listItems = async ({ type = null } = {}) => {
               offerID: gp.offerID,
               featuredImage: parsedFeatured,
               brandName: gp.brandName,
+            brandID: gp.brandID,
               type: gp.type
             });
             return acc;
@@ -224,7 +227,7 @@ const listItems = async ({ type = null } = {}) => {
           const [groupProducts] = await db.query(
             `SELECT gp.groupID, gp.comboProductID, gp.position,
                     p.name AS productName, p.productID AS prodProductID, p.regularPrice, p.salePrice,
-                    p.offerID, p.featuredImage, p.brand AS brandName, p.type
+                    p.offerID, p.featuredImage, p.brand AS brandName, p.brandID, p.type
              FROM combo_section_group_products gp
              LEFT JOIN products p ON p.productID = gp.comboProductID
              WHERE gp.groupID IN (${ph})
@@ -238,7 +241,7 @@ const listItems = async ({ type = null } = {}) => {
             const phCombo = comboProductIDs.map(() => '?').join(',');
             const [cItems] = await db.query(
               `SELECT ci.comboID, ci.productID, ci.productName, ci.featuredImage,
-                      p.regularPrice, p.salePrice, p.type, p.status, p.brand
+                      p.regularPrice, p.salePrice, p.type, p.status, p.brand, p.brandID
                FROM combo_item ci
                LEFT JOIN products p ON p.productID = ci.productID
                WHERE ci.comboID IN (${phCombo})`,
@@ -279,6 +282,7 @@ const listItems = async ({ type = null } = {}) => {
                 type: ci.type,
                 status: ci.status,
                 brand: ci.brand,
+              brandID: ci.brandID,
                 variations: childVariationsMap[ci.productID] || []
               });
             });
@@ -305,6 +309,7 @@ const listItems = async ({ type = null } = {}) => {
               offerID: gp.offerID,
               featuredImage: parsedFeatured,
               brandName: gp.brandName,
+            brandID: gp.brandID,
               type: gp.type || 'combo',
               products: comboItemsMap[gp.comboProductID] || []
             });
@@ -383,7 +388,7 @@ const listItems = async ({ type = null } = {}) => {
         return r;
       });
 
-      return { success: true, data: enriched };
+      return { success: true, data: await normalizeSectionEntriesBrands(enriched) };
     }
 
     // Fallback: Specific type list
@@ -447,7 +452,7 @@ const getItemById = async (id) => {
         const [groupProducts] = await db.query(
           `SELECT gp.groupID, gp.productID, gp.position,
                   p.name AS productName, p.productID AS prodProductID, p.regularPrice, p.salePrice,
-                  p.offerID, p.featuredImage, p.brand AS brandName, p.type
+                  p.offerID, p.featuredImage, p.brand AS brandName, p.brandID, p.type
            FROM group_products gp
            LEFT JOIN products p ON p.productID = gp.productID
            WHERE gp.groupID = ?
@@ -471,11 +476,12 @@ const getItemById = async (id) => {
             offerID: gp.offerID,
             featuredImage: parsedFeatured,
             brandName: gp.brandName,
+            brandID: gp.brandID,
             type: gp.type
           };
         });
       }
-      return { success: true, data: { ...r, group: pg, products } };
+      return { success: true, data: await normalizeSectionEntriesBrands({ ...r, group: pg, products }) };
     } else if (t === 'presalesection' || t === 'presale section') {
       const [pgRows] = await db.query('SELECT * FROM presale_section_groups WHERE sectionID = ? LIMIT 1', [r.itemId]);
       const pg = pgRows && pgRows[0] ? pgRows[0] : null;
@@ -484,7 +490,7 @@ const getItemById = async (id) => {
         const [groupProducts] = await db.query(
           `SELECT gp.groupID, gp.presaleProductID, gp.position,
                   p.name AS productName, p.presaleProductID AS prodPresaleProductID, p.regularPrice, p.salePrice,
-                  p.featuredImage, p.brand AS brandName, p.type,
+                  p.featuredImage, p.brand AS brandName, p.brandID, p.type,
                   p.preSaleStartDate, p.preSaleEndDate, p.expectedDeliveryDate, p.earlyBirdDiscount, p.earlyBirdEndDate
            FROM presale_section_group_products gp
            LEFT JOIN presale_products p ON p.presaleProductID = gp.presaleProductID
@@ -509,6 +515,7 @@ const getItemById = async (id) => {
             offerID: null,
             featuredImage: parsedFeatured,
             brandName: gp.brandName,
+            brandID: gp.brandID,
             type: gp.type || 'presale',
             preSaleStartDate: gp.preSaleStartDate,
             preSaleEndDate: gp.preSaleEndDate,
@@ -518,7 +525,7 @@ const getItemById = async (id) => {
           };
         });
       }
-      return { success: true, data: { ...r, group: pg, products } };
+      return { success: true, data: await normalizeSectionEntriesBrands({ ...r, group: pg, products }) };
     } else if (t === 'combosection') {
       const [pgRows] = await db.query('SELECT * FROM combo_section_groups WHERE sectionID = ? LIMIT 1', [r.itemId]);
       const pg = pgRows && pgRows[0] ? pgRows[0] : null;
@@ -527,7 +534,7 @@ const getItemById = async (id) => {
         const [groupProducts] = await db.query(
           `SELECT gp.groupID, gp.comboProductID, gp.position,
                   p.name AS productName, p.productID AS prodProductID, p.regularPrice, p.salePrice,
-                  p.offerID, p.featuredImage, p.brand AS brandName, p.type
+                  p.offerID, p.featuredImage, p.brand AS brandName, p.brandID, p.type
            FROM combo_section_group_products gp
            LEFT JOIN products p ON p.productID = gp.comboProductID
            WHERE gp.groupID = ?
@@ -541,7 +548,7 @@ const getItemById = async (id) => {
           const phCombo = comboProductIDs.map(() => '?').join(',');
           const [cItems] = await db.query(
             `SELECT ci.comboID, ci.productID, ci.productName, ci.featuredImage,
-                    p.regularPrice, p.salePrice, p.type, p.status, p.brand
+                    p.regularPrice, p.salePrice, p.type, p.status, p.brand, p.brandID
              FROM combo_item ci
              LEFT JOIN products p ON p.productID = ci.productID
              WHERE ci.comboID IN (${phCombo})`,
@@ -582,6 +589,7 @@ const getItemById = async (id) => {
               type: ci.type,
               status: ci.status,
               brand: ci.brand,
+              brandID: ci.brandID,
               variations: childVariationsMap[ci.productID] || []
             });
           });
@@ -604,12 +612,13 @@ const getItemById = async (id) => {
             offerID: gp.offerID,
             featuredImage: parsedFeatured,
             brandName: gp.brandName,
+            brandID: gp.brandID,
             type: gp.type || 'combo',
             products: comboItemsMap[gp.comboProductID] || []
           };
         });
       }
-      return { success: true, data: { ...r, group: pg, products } };
+      return { success: true, data: await normalizeSectionEntriesBrands({ ...r, group: pg, products }) };
     }
 
     return { success: true, data: r };

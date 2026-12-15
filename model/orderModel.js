@@ -1,5 +1,6 @@
 const db = require('./../utils/dbconnect')
 const { randomUUID } = require('crypto');
+const { normalizeProductsBrands } = require('../utils/brandHelper');
 
 const RETURN_WINDOW_DAYS = parseInt(process.env.RETURN_WINDOW_DAYS || '7', 10) || 7;
 
@@ -273,7 +274,8 @@ async function getOrderItemsByUid(uid) {
                     oi.offerID, oi.offerApplied, oi.offerStatus, oi.appliedOfferID,
                     oi.name, oi.featuredImage, oi.comboID, oi.referBy, oi.custom_inputs, oi.createdAt,
                     oi.returnStatus, oi.returnRequestedAt, oi.returnRejectionReason, oi.earnedCoins, oi.coinLockUntil, oi.coinsReversed, oi.brandID, oi.brandShippingFee, oi.itemStatus,
-                    p.type AS productType, p.custom_inputs AS productCustomInputs,
+                    p.type AS productType, p.custom_inputs AS productCustomInputs, p.brand AS productBrand,
+                    u_brand.name AS joinedBrandName,
                     v.variationName AS fullVariationName, v.variationSlug, v.variationValues,
                     v.variationPrice, v.variationStock, v.variationSalePrice,
                     od.paymentMode, od.paymentStatus, od.orderStatus, od.createdAt as orderCreatedAt,
@@ -284,6 +286,7 @@ async function getOrderItemsByUid(uid) {
              LEFT JOIN products p ON oi.productID = p.productID
              LEFT JOIN variations v ON oi.variationID = v.variationID
              LEFT JOIN users u ON od.uid = u.uid
+             LEFT JOIN users u_brand ON oi.brandID = u_brand.uid
              WHERE od.uid = ?
              ORDER BY oi.createdAt DESC, oi.orderID DESC`,
             [uid]
@@ -392,7 +395,7 @@ async function getOrderItemsByUid(uid) {
             }
         }
 
-        return rows;
+        return await normalizeProductsBrands(rows);
     } finally {
         connection.release();
     }
@@ -509,7 +512,8 @@ async function getOrderDetailsByOrderID(orderID, uid) {
                     oi.returnRejectionReason,
                     oi.returnTrackingCode, oi.returnDeliveryCompany, oi.returnTrackingUrl,
                     oi.earnedCoins, oi.coinLockUntil, oi.coinsReversed, oi.brandID, oi.brandShippingFee,
-                    p.type AS productType, p.custom_inputs AS productCustomInputs,
+                    p.type AS productType, p.custom_inputs AS productCustomInputs, p.brand AS productBrand,
+                    u_brand.name AS joinedBrandName,
                     v.variationName AS fullVariationName, v.variationSlug, v.variationValues,
                     v.variationPrice, v.variationStock, v.variationSalePrice,
                     od.paymentMode, od.paymentStatus, od.orderStatus, od.createdAt as orderCreatedAt,
@@ -520,6 +524,7 @@ async function getOrderDetailsByOrderID(orderID, uid) {
              LEFT JOIN products p ON oi.productID = p.productID
              LEFT JOIN variations v ON oi.variationID = v.variationID
              LEFT JOIN users u ON od.uid = u.uid
+             LEFT JOIN users u_brand ON oi.brandID = u_brand.uid
              WHERE od.orderID = ? AND od.uid = ?
              ORDER BY oi.createdAt ASC`,
             [orderID, uid]
@@ -619,7 +624,7 @@ async function getOrderDetailsByOrderID(orderID, uid) {
             }
         }
 
-        return rows;
+        return await normalizeProductsBrands(rows);
     } finally {
         connection.release();
     }

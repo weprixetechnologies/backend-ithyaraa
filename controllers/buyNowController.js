@@ -7,6 +7,7 @@ const coinModel = require('../model/coinModel');
 const phonepeService = require('../services/phonepeService');
 const paymentTokenModel = require('./../model/paymentTokenModel');
 const { v4: uuidv4 } = require('uuid');
+const shippingHelper = require('../utils/shippingHelper');
 
 // PhonePe config – mirror existing integration
 const crypto = require('crypto');
@@ -55,35 +56,10 @@ function generateComboInstanceId() {
 
 /**
  * Shared helper to calculate shipping fee for Buy Now (single product focus).
- * Consistent with cart service: free above 999.
+ * Consistent with cart service and dynamic admin delivery settings.
  */
 async function calculateShippingFee(subtotalResult, productID, connection) {
-    if (subtotalResult >= 999) return 0;
-
-    // Fetch product's brand and its specific shipping charge
-    const [prodRows] = await connection.query(
-        `SELECT p.brandID, u.shippingCharge AS brandShippingCharge 
-         FROM products p 
-         LEFT JOIN users u ON p.brandID = u.uid 
-         WHERE p.productID = ? LIMIT 1`,
-        [productID]
-    );
-
-    if (prodRows && prodRows.length > 0) {
-        const brandID = prodRows[0].brandID;
-        const brandFee = Number(prodRows[0].brandShippingCharge || 0);
-        // If it's a brand product (not inhouse), return its fee
-        if (brandID && brandID !== 'inhouse') {
-            return brandFee;
-        }
-    }
-
-    // Inhouse fallback from settings
-    const [settings] = await connection.query(
-        "SELECT setting_value FROM settings WHERE setting_key = 'shipping_fee' LIMIT 1"
-    );
-    const globalFee = Number(settings && settings[0] ? settings[0].setting_value : 50);
-    return globalFee;
+    return shippingHelper.calculateSingleProductShipping(subtotalResult, { productID }, connection);
 }
 
 /**
@@ -914,9 +890,10 @@ const buyNowController = async (req, res) => {
             );
         }
 
-        // Shipping fee calculation (Source of Truth: Backend)
+        // Shipping fee & COD handling fee calculation (Source of Truth: Backend)
+        const deliverySettings = await shippingHelper.getDeliverySettings(connection);
         const shippingFee = await calculateShippingFee(subtotal - couponDiscount, productID, connection);
-        const handlingFee = paymentMode === 'COD' ? 8 : 0;
+        const handlingFee = paymentMode === 'COD' ? deliverySettings.codHandlingFee : 0;
         const total = Number((subtotal - couponDiscount + shippingFee + handlingFee).toFixed(2));
         const totalDiscount = Number((lineTotalBefore * 1 - lineTotalAfter * 1 + couponDiscount).toFixed(2));
 
@@ -1278,7 +1255,7 @@ const buyNowController = async (req, res) => {
                 });
             }
 
-            const frontendUrlBase = (process.env.FRONTEND_URL || 'https://backend.ithyaraa.com').replace(/\/+$/, '');
+            const frontendUrlBase = (process.env.FRONTEND_URL || 'https://ithyaraa.com').replace(/\/+$/, '');
             const backendUrl = (process.env.BACKEND_URL || 'https://backend.ithyaraa.com').replace(/\/+$/, '');
 
             let redirectUrl;
@@ -1338,6 +1315,7 @@ const buyNowController = async (req, res) => {
                 return res.status(200).json({
                     success: true,
                     flow: 'TOKEN',
+                    token,
                     orderID: orderID,
                     preBookingID: preBookingID,
                     txnID: txnID,
@@ -1830,31 +1808,12 @@ const getShippingFee = async (req, res) => {
 
         console.log('[BuyNow][GetShippingFee] Request:', { productID, brandID, subtotal });
 
-        // Prefer productID for database-driven accuracy
-        if (productID) {
-            const fee = await calculateShippingFee(subtotal, productID, db);
-            return res.status(200).json({ success: true, shippingFee: fee });
-        }
-
-        // Threshold check
-        if (subtotal >= 999) {
-            return res.status(200).json({ success: true, shippingFee: 0 });
-        }
-
-        // Brand-specific override if brandID provided but no productID
-        if (brandID && brandID !== 'inhouse') {
-            const [rows] = await db.query('SELECT shippingCharge FROM users WHERE uid = ? LIMIT 1', [brandID]);
-            if (rows && rows.length > 0) {
-                return res.status(200).json({ success: true, shippingFee: Number(rows[0].shippingCharge || 0) });
-            }
-        }
-
-        // Global / Inhouse fallback
-        const [settings] = await db.query(
-            "SELECT setting_value FROM settings WHERE setting_key = 'shipping_fee' LIMIT 1"
+        const fee = await shippingHelper.calculateSingleProductShipping(
+            subtotal,
+            { productID: productID || null, brandID: brandID || null },
+            db
         );
-        const globalFee = Number(settings && settings[0] ? settings[0].setting_value : 50);
-        return res.status(200).json({ success: true, shippingFee: globalFee });
+        return res.status(200).json({ success: true, shippingFee: fee });
 
     } catch (err) {
         console.error('[BuyNow][GetShippingFee] Error:', err);

@@ -5,6 +5,7 @@ const service = require('./../services/productServices');
 const db = require('../utils/dbconnect');
 const { deleteCache, clearByPattern } = require('../utils/cacheHelper');
 const { SCOPE } = require('../utils/cacheScopes');
+const { fetchBrandNameByUid } = require('../utils/brandHelper');
 
 const invalidateProductCaches = async (productID = null) => {
     const tasks = [
@@ -25,7 +26,7 @@ const addBrandProduct = async (req, res) => {
         const requestStart = Date.now();
         const payload = req.body;
         const brandID = req.user.uid; // Get brandID from JWT token
-        const brandName = req.user.name || req.user.username || 'BRANDNAME'; // Get brand name from JWT token
+        const brandName = (req.user.name && String(req.user.name).trim()) || await fetchBrandNameByUid(brandID);
 
         console.log(`[AddProduct] ━━━ New product upload request from brand "${brandName}" (${brandID}) ━━━`);
 
@@ -33,7 +34,7 @@ const addBrandProduct = async (req, res) => {
             return res.status(400).json({ message: 'Invalid payload' });
         }
 
-        // Force type to 'variable' for brand products
+        // Force type to 'variable' and keep brand display name synced
         payload.type = 'variable';
         payload.brand = brandName;
         payload.brandID = brandID;
@@ -142,8 +143,10 @@ const editBrandProduct = async (req, res) => {
             return res.status(403).json({ message: 'Product not found or does not belong to this brand' });
         }
 
-        // Force type to 'variable' for brand products
+        // Force type to 'variable' and keep brand display name synced
         payload.type = 'variable';
+        payload.brandID = brandID;
+        payload.brand = (req.user.name && String(req.user.name).trim()) || await fetchBrandNameByUid(brandID);
 
         // Update Product Core Info
         const updateProduct = await model.editProductModel({ ...payload, productID });

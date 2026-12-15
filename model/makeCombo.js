@@ -31,6 +31,11 @@ const insertProduct = async (product) => {
     `;
     console.log('Product ', product);
 
+    const normalizedBrandID = (!brandID || String(brandID).toLowerCase() === 'inhouse') ? 'inhouse' : brandID;
+    const normalizedBrand = (normalizedBrandID === 'inhouse' && (!brand || String(brand).toLowerCase().includes('in-house') || String(brand).toLowerCase() === 'inhouse'))
+        ? 'ITHYARAA'
+        : (brand || 'ITHYARAA');
+
     const values = [
         productID, name, description, type, JSON.stringify(featuredImage || []),
         regularPrice, salePrice, discountType, discountValue, status,
@@ -38,8 +43,8 @@ const insertProduct = async (product) => {
         tab1 || null, tab2 || null, tab3 || null, overridePrice || null, offerID || null,
         JSON.stringify(galleryImage || []),
         requiredSelections != null ? parseInt(requiredSelections, 10) : null,
-        brand || 'In-house Brand',
-        brandID || 'inhouse',
+        normalizedBrand,
+        normalizedBrandID,
     ];
 
     await db.query(query, values);
