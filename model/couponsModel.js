@@ -1,4 +1,57 @@
 const db = require('./../utils/dbconnect'); // adjust based on your db connection setup
+const { parseIdList } = require('../utils/couponEligibility');
+
+let ensureScopePromise = null;
+let hasScopeColumns = false;
+
+async function ensureCouponsScopeSchema() {
+    if (hasScopeColumns) return true;
+    if (ensureScopePromise) return ensureScopePromise;
+
+    ensureScopePromise = (async () => {
+        try {
+            const [cols] = await db.query(
+                `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS
+                 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'coupons'
+                   AND COLUMN_NAME IN ('applicableCategories', 'applicableProducts')`
+            );
+            const names = new Set((cols || []).map((c) => c.COLUMN_NAME));
+            if (!names.has('applicableCategories')) {
+                await db.query(
+                    `ALTER TABLE coupons ADD COLUMN applicableCategories LONGTEXT NULL DEFAULT NULL AFTER minOrderValue`
+                );
+            }
+            if (!names.has('applicableProducts')) {
+                await db.query(
+                    `ALTER TABLE coupons ADD COLUMN applicableProducts LONGTEXT NULL DEFAULT NULL AFTER applicableCategories`
+                );
+            }
+            hasScopeColumns = true;
+            return true;
+        } catch (err) {
+            console.warn('[couponsModel] Could not auto-ensure scope columns:', err.message);
+            return false;
+        } finally {
+            ensureScopePromise = null;
+        }
+    })();
+
+    return ensureScopePromise;
+}
+
+function normalizeCouponRow(row) {
+    if (!row) return null;
+    return {
+        ...row,
+        applicableCategories: parseIdList(row.applicableCategories),
+        applicableProducts: parseIdList(row.applicableProducts),
+    };
+}
+
+function serializeScopeField(val) {
+    const ids = parseIdList(val);
+    return ids.length > 0 ? JSON.stringify(ids) : null;
+}
 
 const checkCouponExists = async (couponCode) => {
     const [rows] = await db.query(
@@ -9,8 +62,9 @@ const checkCouponExists = async (couponCode) => {
 };
 
 const getCouponByCode = async (couponCode) => {
+    await ensureCouponsScopeSchema();
     const [rows] = await db.query('SELECT * FROM coupons WHERE couponCode = ? LIMIT 1', [couponCode]);
-    return rows[0] || null;
+    return normalizeCouponRow(rows[0] || null);
 };
 
 const getCouponUsageCountByUser = async (couponID, uid) => {
@@ -90,6 +144,7 @@ const recordCouponUsageForOrder = async (couponCode, uid, orderID) => {
 };
 
 const insertCoupon = async (couponData) => {
+    const scopeReady = await ensureCouponsScopeSchema();
     const {
         couponID,
         couponCode,
@@ -100,6 +155,8 @@ const insertCoupon = async (couponData) => {
         assignedUser,
         maxUsagePerUser,
         minOrderValue,
+        applicableCategories,
+        applicableProducts,
     } = couponData;
 
     try {
@@ -125,6 +182,14 @@ const insertCoupon = async (couponData) => {
             fields.push('assignedUser');
             placeholders.push('?');
             values.push(assignedUser);
+        }
+        if (scopeReady) {
+            fields.push('applicableCategories', 'applicableProducts');
+            placeholders.push('?', '?');
+            values.push(
+                serializeScopeField(applicableCategories),
+                serializeScopeField(applicableProducts)
+            );
         }
 
         const query = `INSERT INTO coupons (${fields.join(', ')}) VALUES (${placeholders.join(', ')})`;
@@ -158,6 +223,7 @@ const insertCoupon = async (couponData) => {
 // GET ALL PRODUCTS
 
 const getPaginatedCoupons = async ({ page, limit, filters }) => {
+    await ensureCouponsScopeSchema();
     const offset = (page - 1) * limit;
 
     let query = `SELECT * FROM coupons WHERE 1`;
@@ -172,7 +238,7 @@ const getPaginatedCoupons = async ({ page, limit, filters }) => {
     values.push(limit, offset);
 
     const [rows] = await db.query(query, values);
-    return rows;
+    return (rows || []).map(normalizeCouponRow);
 };
 
 const getCouponCount = async (filters) => {
@@ -191,6 +257,7 @@ const getCouponCount = async (filters) => {
 
 const getCouponByID = async (couponID) => {
     try {
+        await ensureCouponsScopeSchema();
         const [rows] = await db.query(`SELECT * FROM coupons WHERE couponID = ?`, [couponID]);
 
         if (!rows.length) {
@@ -198,7 +265,7 @@ const getCouponByID = async (couponID) => {
             return null; // Let service/controller decide how to respond
         }
 
-        return rows[0];
+        return normalizeCouponRow(rows[0]);
     } catch (error) {
         console.error(`Database error in getCouponByID for couponID='${couponID}':`, error.message);
         throw new Error('Internal server error while fetching coupon');
@@ -208,8 +275,33 @@ const updateCoupon = async (couponID, updateData) => {
     console.log('update', updateData);
 
     try {
-        const fields = Object.keys(updateData);
-        const values = Object.values(updateData);
+        const scopeReady = await ensureCouponsScopeSchema();
+        const allowedColumns = [
+            'couponCode',
+            'discountType',
+            'discountValue',
+            'usageLimit',
+            'assignedUser',
+            'maxUsagePerUser',
+            'minOrderValue',
+        ];
+        if (scopeReady) {
+            allowedColumns.push('applicableCategories', 'applicableProducts');
+        }
+
+        const sanitized = {};
+        for (const col of allowedColumns) {
+            if (Object.prototype.hasOwnProperty.call(updateData, col)) {
+                if (col === 'applicableCategories' || col === 'applicableProducts') {
+                    sanitized[col] = serializeScopeField(updateData[col]);
+                } else {
+                    sanitized[col] = updateData[col];
+                }
+            }
+        }
+
+        const fields = Object.keys(sanitized);
+        const values = Object.values(sanitized);
 
         if (fields.length === 0) {
             throw new Error('No update data provided');
@@ -242,6 +334,7 @@ const incrementCouponUsage = async (couponCode) => {
 };
 
 module.exports = {
+    ensureCouponsScopeSchema,
     checkCouponExists,
     getCouponByCode,
     getCouponUsageCountByUser,

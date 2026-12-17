@@ -56,6 +56,9 @@ async function getPublicSettingsController(req, res) {
             custom_delivery_rules: '[]',
             app_logo: '',
             app_splash_screen: '',
+            contact_email: 'support@ithyaraa.com',
+            contact_phone: '+91 1234567890',
+            contact_address: '123 Shopping Street, City, State 12345',
             ...settings,
         };
         res.status(200).json({

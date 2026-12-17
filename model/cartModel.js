@@ -240,6 +240,7 @@ async function getCartItems(uid) {
             p.type AS productType,
             p.status AS productStatus,
             p.offerID AS currentProductOfferID,
+            p.categories AS productCategories,
             p.description,
             CASE WHEN ci.brandID IS NULL OR LOWER(ci.brandID) = 'inhouse' THEN 'ITHYARAA' 
                  ELSE COALESCE(NULLIF(TRIM(u.name), ''), 'ITHYARAA') 

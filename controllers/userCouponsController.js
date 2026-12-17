@@ -24,6 +24,7 @@ async function applyCoupon(req, res) {
         const status = err.message && (
             err.message.includes('Invalid or expired') ||
             err.message.includes('No eligible products') ||
+            err.message.includes('not applicable to the selected') ||
             err.message.includes('Cart not found or empty') ||
             err.message.includes('No items selected') ||
             err.message.includes('Minimum order value') ||

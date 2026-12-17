@@ -8,6 +8,14 @@ const phonepeService = require('../services/phonepeService');
 const paymentTokenModel = require('./../model/paymentTokenModel');
 const { v4: uuidv4 } = require('uuid');
 const shippingHelper = require('../utils/shippingHelper');
+const couponsModel = require('../model/couponsModel');
+const {
+    fetchProductEligibilityContext,
+    checkItemExclusion,
+    matchesCouponScope,
+    EXCLUSION_ERROR_MESSAGE,
+    SCOPE_ERROR_MESSAGE,
+} = require('../utils/couponEligibility');
 
 // PhonePe config – mirror existing integration
 const crypto = require('crypto');
@@ -62,6 +70,96 @@ async function calculateShippingFee(subtotalResult, productID, connection) {
     return shippingHelper.calculateSingleProductShipping(subtotalResult, { productID }, connection);
 }
 
+async function evaluateSingleProductCoupon({
+    couponCode,
+    subtotal,
+    productID,
+    productType,
+    isFlashSale = false,
+    offerID = null,
+    uid = null,
+    conn = db,
+}) {
+    await couponsModel.ensureCouponsScopeSchema();
+
+    const [rows] = await conn.query(
+        'SELECT * FROM coupons WHERE couponCode = ? AND (usageLimit IS NULL OR couponUsage < usageLimit)',
+        [couponCode]
+    );
+    if (!rows || rows.length === 0) {
+        return {
+            valid: false,
+            error: 'INVALID_COUPON',
+            message: 'Coupon not found or expired',
+        };
+    }
+
+    const coupon = rows[0];
+
+    if (uid && coupon.maxUsagePerUser != null && Number(coupon.maxUsagePerUser) >= 0) {
+        const usedByUser = await couponsModel.getCouponUsageCountByUser(coupon.couponID, uid);
+        if (usedByUser >= Number(coupon.maxUsagePerUser)) {
+            return {
+                valid: false,
+                error: 'USER_LIMIT_EXCEEDED',
+                message: 'You have already used this coupon the maximum number of times.',
+            };
+        }
+    }
+
+    if (productID) {
+        const context = await fetchProductEligibilityContext([productID], conn);
+        const item = {
+            productID,
+            productType,
+            isFlashSale,
+            offerID,
+        };
+        const exclusion = checkItemExclusion(item, context);
+        if (exclusion.excluded) {
+            return {
+                valid: false,
+                error: 'COUPON_INELIGIBLE',
+                message: EXCLUSION_ERROR_MESSAGE,
+            };
+        }
+
+        if (!matchesCouponScope(item, coupon, context)) {
+            return {
+                valid: false,
+                error: 'COUPON_SCOPE_MISMATCH',
+                message: SCOPE_ERROR_MESSAGE,
+            };
+        }
+    }
+
+    const minOrder = coupon.minOrderValue != null ? Number(coupon.minOrderValue) : null;
+    if (minOrder != null && minOrder > 0 && subtotal < minOrder) {
+        return {
+            valid: false,
+            error: 'MIN_ORDER_NOT_MET',
+            message: `Minimum order value of ₹${minOrder} required for this coupon`,
+        };
+    }
+
+    let couponDiscount = 0;
+    if (coupon.discountType === 'percentage') {
+        couponDiscount = subtotal * (Number(coupon.discountValue || 0) / 100);
+    } else if (coupon.discountType === 'flat') {
+        couponDiscount = Number(coupon.discountValue || 0);
+    }
+
+    if (Number.isNaN(couponDiscount) || couponDiscount < 0) couponDiscount = 0;
+    if (couponDiscount > subtotal) couponDiscount = subtotal;
+    couponDiscount = Math.round(couponDiscount * 100) / 100;
+
+    return {
+        valid: true,
+        coupon,
+        couponDiscount,
+    };
+}
+
 /**
  * Lightweight coupon validation for Buy Now (single product, no cart).
  * GET /api/order/buy-now/validate-coupon?code=...&subtotal=...&email=...&uid=...
@@ -71,11 +169,16 @@ const validateCoupon = async (req, res) => {
         const code = (req.query.code || '').trim();
         const rawSubtotal = req.query.subtotal;
         const email = (req.query.email || '').trim();
+        const productID = (req.query.productID || '').trim();
+        const productType = (req.query.productType || '').trim();
+        const uid = (req.query.uid || '').trim() || null;
 
         console.log('[BuyNow][ValidateCoupon] Incoming request:', {
             code,
             rawSubtotal,
             email,
+            productID,
+            productType,
         });
 
         if (!code) {
@@ -96,51 +199,26 @@ const validateCoupon = async (req, res) => {
             });
         }
 
-        // 1. Find coupon with usageLimit guard (mirror cart coupon query)
-        console.log('[BuyNow][ValidateCoupon] Looking up coupon in DB...');
-        const [rows] = await db.query(
-            'SELECT * FROM coupons WHERE couponCode = ? AND (usageLimit IS NULL OR couponUsage < usageLimit)',
-            [code]
-        );
+        const evaluation = await evaluateSingleProductCoupon({
+            couponCode: code,
+            subtotal,
+            productID,
+            productType,
+            uid,
+            conn: db,
+        });
 
-        if (!rows || rows.length === 0) {
-            console.warn('[BuyNow][ValidateCoupon] No coupon found or usageLimit exceeded for code:', code);
+        if (!evaluation.valid) {
             return res.status(200).json({
                 success: false,
-                error: 'INVALID_COUPON',
-                message: 'Coupon not found or expired',
+                error: evaluation.error,
+                message: evaluation.message,
             });
         }
 
-        const coupon = rows[0];
+        const { coupon, couponDiscount } = evaluation;
 
-        // 2. Minimum order value (if configured) – based on passed subtotal
-        const minOrder = coupon.minOrderValue != null ? Number(coupon.minOrderValue) : null;
-        if (minOrder != null && minOrder > 0 && subtotal < minOrder) {
-            console.warn('[BuyNow][ValidateCoupon] Min order not met:', {
-                minOrder,
-                subtotal,
-            });
-            return res.status(200).json({
-                success: false,
-                error: 'MIN_ORDER_NOT_MET',
-                message: `Minimum order value of ₹${minOrder} required for this coupon`,
-            });
-        }
-
-        // 4. Calculate discount
-        let couponDiscount = 0;
-        if (coupon.discountType === 'percentage') {
-            couponDiscount = subtotal * (Number(coupon.discountValue) / 100);
-        } else if (coupon.discountType === 'flat') {
-            couponDiscount = Number(coupon.discountValue || 0);
-        }
-
-        if (couponDiscount > subtotal) couponDiscount = subtotal;
-        couponDiscount = Math.round(couponDiscount * 100) / 100;
-
-        // [NEW] Calculate shipping fee after coupon
-        const productID = req.query.productID;
+        // Calculate shipping fee after coupon
         let shippingFee = 0;
         if (productID) {
             shippingFee = await calculateShippingFee(subtotal - couponDiscount, productID, db);
@@ -851,42 +929,31 @@ const buyNowController = async (req, res) => {
         let couponDiscount = 0;
 
         if (couponCode) {
-            const [couponRows] = await connection.query(
-                'SELECT * FROM coupons WHERE couponCode = ? LIMIT 1',
-                [couponCode]
-            );
-            if (!couponRows || couponRows.length === 0) {
+            const evaluation = await evaluateSingleProductCoupon({
+                couponCode: String(couponCode).trim(),
+                subtotal,
+                productID,
+                productType,
+                isFlashSale: Boolean(isFlashSale),
+                offerID,
+                uid,
+                conn: connection,
+            });
+
+            if (!evaluation.valid) {
                 await connection.rollback();
                 return res.status(400).json({
                     success: false,
-                    error: 'INVALID_COUPON',
-                    message: 'Coupon not found',
-                });
-            }
-            const coupon = couponRows[0];
-
-            if (coupon.usageLimit != null && Number(coupon.couponUsage || 0) >= Number(coupon.usageLimit)) {
-                await connection.rollback();
-                return res.status(400).json({
-                    success: false,
-                    error: 'INVALID_COUPON',
-                    message: 'Coupon usage limit exceeded',
+                    error: evaluation.error,
+                    message: evaluation.message,
                 });
             }
 
-
-            if (coupon.discountType === 'percentage') {
-                couponDiscount = Number((subtotal * Number(coupon.discountValue || 0) / 100).toFixed(2));
-            } else if (coupon.discountType === 'flat') {
-                couponDiscount = Number(coupon.discountValue || 0);
-            }
-
-            if (couponDiscount < 0) couponDiscount = 0;
-            if (couponDiscount > subtotal) couponDiscount = subtotal;
+            couponDiscount = evaluation.couponDiscount;
 
             await connection.query(
                 'UPDATE coupons SET couponUsage = couponUsage + 1 WHERE couponID = ?',
-                [coupon.couponID]
+                [evaluation.coupon.couponID]
             );
         }
 
@@ -1572,14 +1639,15 @@ const checkOffer = async (req, res) => {
         // [NEW] Resolve coupon if provided for preview
         let previewCouponDiscount = 0;
         if (couponCode) {
-            const [cRows] = await db.query('SELECT * FROM coupons WHERE couponCode = ? LIMIT 1', [couponCode]);
-            if (cRows && cRows.length > 0) {
-                const c = cRows[0];
-                if (c.discountType === 'percentage') {
-                    previewCouponDiscount = Number((originalTotal * Number(c.discountValue || 0) / 100).toFixed(2));
-                } else if (c.discountType === 'flat') {
-                    previewCouponDiscount = Number(c.discountValue || 0);
-                }
+            const evaluation = await evaluateSingleProductCoupon({
+                couponCode: String(couponCode).trim(),
+                subtotal: originalTotal,
+                productID,
+                productType,
+                conn: db,
+            });
+            if (evaluation.valid) {
+                previewCouponDiscount = evaluation.couponDiscount;
             }
         }
 

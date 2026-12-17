@@ -2,6 +2,13 @@ const orderModel = require('./../model/orderModel')
 const settingsModel = require('./../model/settingsModel')
 const getCart = require('./../services/cartService')
 const couponsModel = require('./../model/couponsModel')
+const {
+    fetchProductEligibilityContext,
+    checkItemExclusion,
+    matchesCouponScope,
+    EXCLUSION_ERROR_MESSAGE,
+    SCOPE_ERROR_MESSAGE,
+} = require('./../utils/couponEligibility');
 const db = require('./../utils/dbconnect');
 const usersModel = require('./../model/usersModel');
 const affiliateModel = require('./../model/affiliateModel');
@@ -321,6 +328,7 @@ async function validateAndApplyCoupon(couponCode, cartData, uid) {
         console.log('Coupon code length:', couponCode ? couponCode.length : 'null');
 
         const db = require('./../utils/dbconnect');
+        await couponsModel.ensureCouponsScopeSchema();
 
         // Global usage limit check
         const [couponRows] = await db.query(
@@ -351,50 +359,58 @@ async function validateAndApplyCoupon(couponCode, cartData, uid) {
             }
         }
 
-        // Calculate subtotal for eligible products (variable only, no offer) using lineTotalBefore
-        let subtotal = 0;
+        // Calculate subtotal for eligible products:
+        // - Exclude combo, make_combo, flash sale, and existing offer products
+        // - Enforce category / product restrictions if configured
+        const selectedItems = Array.isArray(cartData?.items) ? cartData.items : [];
+        const eligibilityContext = await fetchProductEligibilityContext(
+            selectedItems.map((i) => i.productID),
+            db
+        );
 
-        cartData.items.forEach(item => {
+        let subtotal = 0;
+        let nonExcludedCount = 0;
+        let eligibleItemsCount = 0;
+
+        selectedItems.forEach(item => {
             const lineBefore = item.lineTotalBefore != null
                 ? Number(item.lineTotalBefore)
                 : (Number(item.salePrice) || Number(item.regularPrice) || 0) * (item.quantity || 1);
 
-            const hasNoOffer =
-                item.offerID === null ||
-                item.offerID === undefined ||
-                item.offerID === '';
-
-            // Eligible only when:
-            // - Not a combo or make_combo product
-            // - Not under any offer (offerID === null/undefined/"")
-            if (hasNoOffer && item.productType !== 'combo' && item.productType !== 'make_combo') {
-                subtotal += lineBefore;
+            const { excluded } = checkItemExclusion(item, eligibilityContext);
+            if (!excluded) {
+                nonExcludedCount++;
+                if (matchesCouponScope(item, coupon, eligibilityContext)) {
+                    subtotal += lineBefore;
+                    eligibleItemsCount++;
+                }
             }
         });
 
-        // Order-level subtotal for min-order check (all selected items) from cart summary
-        const orderSubtotal = cartData.summary && cartData.summary.subtotal != null
-            ? Number(cartData.summary.subtotal)
-            : subtotal;
-
-        console.log('Order orderSubtotal (before coupon, summary.subtotal):', orderSubtotal);
         console.log('Order eligible subtotal (before coupon, lineTotalBefore eligible):', subtotal);
 
-        if (subtotal === 0) {
+        if (nonExcludedCount === 0) {
             return {
                 success: false,
-                message: 'No eligible products found for this coupon. Coupons cannot be applied to combo products, make_combo products, or products with existing offers.'
+                message: EXCLUSION_ERROR_MESSAGE
             };
         }
 
-        // Minimum order value (minOrderValue: NULL = no minimum) - based on eligible subtotal only
-        const minOrder = coupon.minOrderValue != null ? Number(coupon.minOrderValue) : null;
-        console.log('Order minOrderValue from DB:', minOrder);
-        if (minOrder != null && minOrder > 0 && orderSubtotal < minOrder) {
-            console.log('Order coupon rejected due to minOrderValue. orderSubtotal:', orderSubtotal);
+        if (eligibleItemsCount === 0 || subtotal <= 0) {
             return {
                 success: false,
-                message: `Minimum order value of ₹${minOrder} required for this coupon`
+                message: SCOPE_ERROR_MESSAGE
+            };
+        }
+
+        // Minimum order value (minOrderValue: NULL = no minimum) - based on eligible subtotal
+        const minOrder = coupon.minOrderValue != null ? Number(coupon.minOrderValue) : null;
+        console.log('Order minOrderValue from DB:', minOrder);
+        if (minOrder != null && minOrder > 0 && subtotal < minOrder) {
+            console.log('Order coupon rejected due to minOrderValue. eligibleSubtotal:', subtotal);
+            return {
+                success: false,
+                message: `Minimum order value of ₹${minOrder} on eligible items is required for this coupon`
             };
         }
 

@@ -1,6 +1,14 @@
 const cartModelMain = require('../model/cartModel');
 const couponsModel = require('../model/couponsModel');
 const cartService = require('./cartService');
+const db = require('../utils/dbconnect');
+const {
+    fetchProductEligibilityContext,
+    checkItemExclusion,
+    matchesCouponScope,
+    EXCLUSION_ERROR_MESSAGE,
+    SCOPE_ERROR_MESSAGE,
+} = require('../utils/couponEligibility');
 
 async function applyCouponToCart(couponCode, cartID, uid = null) {
     console.log('=== CART COUPON APPLY START ===');
@@ -26,55 +34,12 @@ async function applyCouponToCart(couponCode, cartID, uid = null) {
         throw new Error('No items selected. Please select the items you want to checkout to apply a coupon.');
     }
 
-    // 3. Calculate subtotal for selected items using lineTotalBefore (same as cart summary)
-    // - orderSubtotal: all selected items (for reference/logging)
-    // - subtotal: only eligible items (for discount calculation + min-order check)
-    let orderSubtotal = 0;
-    let subtotal = 0;
-    let eligibleItemsCount = 0;
-
-    cartItems.forEach(item => {
-        const lineBefore = item.lineTotalBefore != null
-            ? Number(item.lineTotalBefore)
-            : (Number(item.salePrice) || Number(item.regularPrice) || 0) * (item.quantity || 1);
-        orderSubtotal += lineBefore;
-
-        // Only count products that are:
-        // - Variable products (`type === 'variable'`)
-        // - NOT under any offer (offerID === null/undefined/"")
-        const hasNoOffer =
-            item.offerID === null ||
-            item.offerID === undefined ||
-            item.offerID === '';
-
-        if (hasNoOffer && item.productType !== 'combo' && item.productType !== 'make_combo') {
-            subtotal += lineBefore;
-            eligibleItemsCount++;
-        }
-    });
-
-    console.log('Cart orderSubtotal (selected, before coupon):', orderSubtotal);
-    console.log('Eligible subtotal (selected, before coupon):', subtotal);
-
-    // Check if there are any eligible products for coupon (among selected items)
-    if (eligibleItemsCount === 0) {
-        throw new Error('No eligible products found for coupon among selected items. Coupons cannot be applied to combo products, make_combo products, or products with existing offers.');
-    }
-
-    // 4. Get coupon details by code with usage limit check
-    console.log('=== CART COUPON VALIDATION ===');
-    console.log('Coupon code:', couponCode);
-    console.log('Coupon code type:', typeof couponCode);
-    console.log('Coupon code length:', couponCode ? couponCode.length : 'null');
-
-    const db = require('../utils/dbconnect');
+    // 3. Get coupon details by code with usage limit check
+    await couponsModel.ensureCouponsScopeSchema();
     const [couponRows] = await db.query(
         'SELECT * FROM coupons WHERE couponCode = ? AND (usageLimit IS NULL OR couponUsage < usageLimit)',
         [couponCode]
     );
-
-    console.log('Cart coupon query result:', couponRows);
-    console.log('Cart number of rows found:', couponRows ? couponRows.length : 'null');
 
     if (!couponRows || couponRows.length === 0) {
         console.log('Cart coupon validation failed - no rows found');
@@ -82,38 +47,74 @@ async function applyCouponToCart(couponCode, cartID, uid = null) {
     }
 
     const coupon = couponRows[0];
-    console.log('Cart coupon row:', coupon);
 
-    // Minimum order value (backend enforcement) - based on eligible subtotal only
-    const minOrder = coupon.minOrderValue != null ? Number(coupon.minOrderValue) : null;
-    console.log('Cart minOrderValue from DB:', minOrder);
-    if (minOrder != null && minOrder > 0 && orderSubtotal < minOrder) {
-        console.log('Cart coupon rejected due to minOrderValue. orderSubtotal:', orderSubtotal);
-        throw new Error(`Minimum order value of ₹${minOrder} required for this coupon`);
-    }
-
-    // Per-user usage limit (skip if no uid, e.g. guest)
+    // 4. Per-user usage limit (skip if no uid)
     if (uid && coupon.maxUsagePerUser != null && Number(coupon.maxUsagePerUser) >= 0) {
         const usedByUser = await couponsModel.getCouponUsageCountByUser(coupon.couponID, uid);
-        console.log('Cart maxUsagePerUser:', coupon.maxUsagePerUser, 'usedByUser:', usedByUser);
         if (usedByUser >= Number(coupon.maxUsagePerUser)) {
-            console.log('Cart coupon rejected due to per-user usage limit.');
             throw new Error('You have already used this coupon the maximum number of times.');
         }
     }
 
-    // 5. Calculate discount
-    let discount = 0;
-    if (coupon.discountType === 'percentage') {
-        discount = subtotal * (coupon.discountValue / 100);
-    } else if (coupon.discountType === 'flat') {
-        discount = coupon.discountValue;
+    // 5. Calculate subtotal for eligible items:
+    //    - Exclude combo, make_combo, flash sale, and existing offer products
+    //    - Enforce category / product restrictions if configured on the coupon
+    const eligibilityContext = await fetchProductEligibilityContext(
+        cartItems.map((i) => i.productID),
+        db
+    );
+
+    let orderSubtotal = 0;
+    let subtotal = 0;
+    let nonExcludedCount = 0;
+    let eligibleItemsCount = 0;
+
+    cartItems.forEach((item) => {
+        const lineBefore = item.lineTotalBefore != null
+            ? Number(item.lineTotalBefore)
+            : (Number(item.salePrice) || Number(item.regularPrice) || 0) * (item.quantity || 1);
+        orderSubtotal += lineBefore;
+
+        const { excluded } = checkItemExclusion(item, eligibilityContext);
+        if (!excluded) {
+            nonExcludedCount++;
+            if (matchesCouponScope(item, coupon, eligibilityContext)) {
+                subtotal += lineBefore;
+                eligibleItemsCount++;
+            }
+        }
+    });
+
+    console.log('Cart orderSubtotal (selected, before coupon):', orderSubtotal);
+    console.log('Eligible subtotal (selected, before coupon):', subtotal);
+
+    if (nonExcludedCount === 0) {
+        throw new Error(EXCLUSION_ERROR_MESSAGE);
     }
 
-    // Ensure discount does not exceed subtotal
-    if (discount > subtotal) discount = subtotal;
+    if (eligibleItemsCount === 0) {
+        throw new Error(SCOPE_ERROR_MESSAGE);
+    }
 
-    const finalTotal = subtotal - discount;
+    // 6. Minimum order value (backend enforcement) - based on eligible subtotal
+    const minOrder = coupon.minOrderValue != null ? Number(coupon.minOrderValue) : null;
+    if (minOrder != null && minOrder > 0 && subtotal < minOrder) {
+        throw new Error(`Minimum order value of ₹${minOrder} on eligible items is required for this coupon`);
+    }
+
+    // 7. Calculate discount
+    let discount = 0;
+    if (coupon.discountType === 'percentage') {
+        discount = subtotal * (Number(coupon.discountValue) / 100);
+    } else if (coupon.discountType === 'flat') {
+        discount = Number(coupon.discountValue);
+    }
+
+    if (Number.isNaN(discount)) discount = 0;
+    if (discount > subtotal) discount = subtotal;
+    discount = Math.round(discount * 100) / 100;
+
+    const finalTotal = Math.round((subtotal - discount) * 100) / 100;
 
     console.log('Cart coupon discount computed:', discount, 'finalTotal:', finalTotal);
 
@@ -125,7 +126,7 @@ async function applyCouponToCart(couponCode, cartID, uid = null) {
         discount,
         finalTotal,
         eligibleItemsCount,
-        totalItemsCount: cartItems.length, // selected items only
+        totalItemsCount: cartItems.length,
         cartItems
     };
 }
