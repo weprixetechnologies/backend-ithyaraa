@@ -79,6 +79,7 @@ const cacheAdminRouter = require('./router/admin/cacheAdminRouter')
 const featuredCouponsRouter = require('./router/featuredCouponsRouter')
 const deliveryExperienceRouter = require('./router/deliveryExperienceRouter')
 const brandApplicationRouter = require('./router/brandApplicationRouter')
+const homepageReviewsRouter = require('./router/homepageReviewsRouter')
 
 
 // Support Routes
@@ -141,6 +142,7 @@ const homepageTagSectionsRouter = require('./router/admin/homepageTagSectionsRou
 
 app.use('/api/homepage-tag-sections', homepageTagSectionsRouter);
 app.use('/api/homepage-sections', homepageSectionsRouter)
+app.use('/api/homepage-reviews', homepageReviewsRouter)
 
 app.use('/api/slider-banners', sliderBannersRouter)
 app.use('/api/featured-blocks', featuredBlocksRouter)
